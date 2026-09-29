@@ -364,17 +364,18 @@
         }));
         setAssignments(a);
 
+        // 修改1: 合併舊有的進度，避免舊資料被空物件蓋掉
         const pm = {};
         (data.progress || []).forEach(({ assignment_id, student_number, status }) => {
           const aid = Number(assignment_id);
           if (!pm[aid]) pm[aid] = {};
           pm[aid][Number(student_number)] = Number(status);
         });
-        setProgress(pm);
+        setProgress(prev => ({ ...prev, ...pm }));
 
         const em = {};
         (data.english_progress || []).forEach(({ key, date }) => { em[key] = String(date); });
-        setEngProgress(em);
+        setEngProgress(prev => ({ ...prev, ...em }));
 
         const cats = (data.categories || []).map(c => String(c.name)).filter(Boolean);
         if (cats.length) setCategories(cats);
@@ -404,9 +405,10 @@
         })();
       }, [applyRemoteData]);
 
-      // 定時 30 秒自動更新雲端狀態 (在所有登入狀態下觸發)
+      // 修改2與修改3: 僅在「唯讀檢視帳號 (readonly_teacher)」且處於「即時進度 (tab === 0)」頁面時才開啟 30 秒自動輪詢
       useEffect(() => {
-        if (!role) return;
+        if (role !== "readonly_teacher" || tab !== 0) return;
+        
         const intervalId = setInterval(async () => {
           try {
             const data = await gsLoad();
@@ -417,7 +419,7 @@
         }, 30000);
 
         return () => clearInterval(intervalId);
-      }, [role, applyRemoteData]);
+      }, [role, tab, applyRemoteData]);
 
       const isFirstRender = useRef(true);
 
