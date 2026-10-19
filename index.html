@@ -86,8 +86,8 @@
       const day = String(d.getDate()).padStart(2, '0');
       return `${d.getFullYear()}-${month}-${day}`;
     };
-    const STATUS = ["未繳", "訂正", "完成"];
-    const STATUS_COLOR = ["#e5e7eb", "#fb923c", "#4ade80"];
+    const STATUS_TEXT = ["", "訂", "OK"];
+    const STATUS_COLOR = ["#fff", "#fb923c", "#414141"];
     const TEACHER_PASSWORD = "800914";
     const READONLY_TEACHER_PASSWORD = "123456"; // 唯讀老師帳號密碼
     const TABS = ["即時進度", "學生名單", "學生分組", "每日進度", "英文作業", "待辦事項", "表格列印"];
@@ -157,7 +157,7 @@
     // ═══════════════════════════════════════════════════════════════
     // PARENT VIEW
     // ═══════════════════════════════════════════════════════════════
-    function ParentView({ student, assignments, progress, setProgress, engProgress, todos, onLogout, onPasswordChange }) {
+    function ParentView({ student, assignments, progress, setProgress, engProgress, todos, onLogout, onPasswordChange, syncStatus }) {
       const [showChangePw, setShowChangePw] = useState(false);
       const [newPw, setNewPw] = useState("");
       const [confirmPw, setConfirmPw] = useState("");
@@ -176,8 +176,10 @@
       };
 
       const handleBookDone = (assignmentId) => {
-        const newProgress = { ...progress, [assignmentId]: { ...progress[assignmentId], [student.number]: 2 } };
-        setProgress(newProgress);
+        setProgress(prev => ({
+          ...prev,
+          [assignmentId]: { ...prev[assignmentId], [student.number]: 2 }
+        }));
       };
 
       const studentAssign = assignments.filter(a => {
@@ -205,7 +207,9 @@
               <div style={{ color: "#fff", fontWeight: 800, fontSize: 18 }}>📚 班務作業系統</div>
               <div style={{ color: "#fed7aa", fontSize: 13 }}>{student.number} 號 {student.name} 的學習進度</div>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              {syncStatus === "saving" && <span style={{ color: "#fff", fontSize: 12 }}>🔄 同步中...</span>}
+              {syncStatus === "synced" && <span style={{ color: "#fff", fontSize: 12 }}>☁️ 已更新</span>}
               <button onClick={() => setShowChangePw(!showChangePw)} style={{ background: "rgba(255,255,255,0.2)", color: "#fff", border: "none", borderRadius: 8, padding: "6px 14px", cursor: "pointer", fontSize: 13 }}>🔑 改密碼</button>
               <button onClick={onLogout} style={{ background: "#fff", color: "#f97316", border: "none", borderRadius: 8, padding: "6px 14px", fontWeight: 700, cursor: "pointer", fontSize: 13 }}>登出</button>
             </div>
@@ -247,8 +251,8 @@
                               ✓ 背完了
                             </button>
                           ) : (
-                            <span style={{ background: STATUS_COLOR[st], borderRadius: 8, padding: "3px 12px", fontWeight: 700, fontSize: 13, color: st === 0 ? "#9ca3af" : "#1f2937", whiteSpace: "nowrap" }}>
-                              {STATUS[st]}
+                            <span style={{ background: st === 1 ? "#fb923c" : (st === 2 ? "#414141" : "#e5e7eb"), color: st === 2 ? "#fff" : "#1f2937", borderRadius: 8, padding: "3px 12px", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" }}>
+                              {st === 1 ? "訂" : (st === 2 ? "OK" : "未繳")}
                             </span>
                           )}
                         </div>
@@ -364,7 +368,6 @@
         }));
         setAssignments(a);
 
-        // 修改1: 合併舊有的進度，避免舊資料被空物件蓋掉
         const pm = {};
         (data.progress || []).forEach(({ assignment_id, student_number, status }) => {
           const aid = Number(assignment_id);
@@ -405,7 +408,6 @@
         })();
       }, [applyRemoteData]);
 
-      // 修改2與修改3: 僅在「唯讀檢視帳號 (readonly_teacher)」且處於「即時進度 (tab === 0)」頁面時才開啟 30 秒自動輪詢
       useEffect(() => {
         if (role !== "readonly_teacher" || tab !== 0) return;
         
@@ -424,7 +426,6 @@
       const isFirstRender = useRef(true);
 
       const autoSave = useCallback(async () => {
-        // 如果是唯讀帳號，不觸發儲存操作
         if (!loaded || role === "readonly_teacher") return;
         setSyncStatus("saving");
         try {
@@ -464,7 +465,6 @@
           return;
         }
 
-        // 唯讀模式下不安裝自動儲存計時器
         if (role === "readonly_teacher") return;
 
         setSyncStatus("saving");
@@ -503,6 +503,7 @@
           todos={todos}
           onLogout={handleLogout}
           onPasswordChange={handlePasswordChange}
+          syncStatus={syncStatus}
         />
       );
 
@@ -547,7 +548,7 @@
           </nav>
 
           <main style={{ padding: "24px", maxWidth: 1040, margin: "0 auto" }}>
-            {tab === 0 && <RealtimeDashboard students={students} assignments={assignments} progress={progress} lastFetchTime={lastFetchTime} />}
+            {tab === 0 && <RealtimeDashboard students={students} assignments={assignments} progress={progress} setProgress={setProgress} categories={categories} lastFetchTime={lastFetchTime} isReadOnly={isReadOnly} />}
             {tab === 1 && <StudentTab students={students} setStudents={setStudents} isReadOnly={isReadOnly} />}
             {tab === 2 && <GroupTab students={students} groups={groups} setGroups={setGroups} isReadOnly={isReadOnly} />}
             {tab === 3 && <DailyTab students={students} groups={groups} assignments={assignments} setAssignments={setAssignments} progress={progress} setProgress={setProgress} categories={categories} setCategories={setCategories} todos={todos} setTodos={setTodos} isReadOnly={isReadOnly} />}
@@ -560,15 +561,34 @@
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // TAB 0: 即時進度狀態頁面 (已修正寬度與姓名直式排版)
+    // TAB 0: 即時進度狀態頁面 (可直接點擊修改狀態、科目篩選、排序與列印)
     // ═══════════════════════════════════════════════════════════════
-    function RealtimeDashboard({ students, assignments, progress, lastFetchTime }) {
+    function RealtimeDashboard({ students, assignments, progress, setProgress, categories, lastFetchTime, isReadOnly }) {
       const [viewMode, setViewMode] = useState("today");
+      const [selectedCategory, setSelectedCategory] = useState("全部");
+      const [sortBy, setSortBy] = useState("date_desc"); // "date_desc" 或 "content"
+
       const getStatus = (aid, sn) => progress[aid]?.[sn] ?? 0;
+
+      const toggleStatus = (aid, sn) => {
+        if (isReadOnly) return alert("唯讀觀察模式下無法切換狀態");
+        setProgress(prev => {
+          const curStatus = prev[aid]?.[sn] ?? 0;
+          const nextStatus = (curStatus + 1) % 3; // 0 (未繳) -> 1 (訂正/訂) -> 2 (完成/OK) -> 0
+          return {
+            ...prev,
+            [aid]: {
+              ...prev[aid],
+              [sn]: nextStatus
+            }
+          };
+        });
+      };
 
       const tDate = today();
 
-      const displayAssignments = assignments.filter(a => {
+      // 1. 依 Mode 過濾
+      let filteredAssignments = assignments.filter(a => {
         if (viewMode === "today") {
           return a.date === tDate;
         } else {
@@ -579,24 +599,120 @@
         }
       });
 
+      // 2. 依科目篩選
+      if (selectedCategory !== "全部") {
+        filteredAssignments = filteredAssignments.filter(a => a.category === selectedCategory);
+      }
+
+      // 3. 排序 (日期由新到舊 或 內容排序)
+      const sortedAssignments = [...filteredAssignments].sort((a, b) => {
+        if (sortBy === "date_desc") {
+          const dateA = a.date || "";
+          const dateB = b.date || "";
+          if (dateB !== dateA) return dateB.localeCompare(dateA);
+          return a.name.localeCompare(b.name, "zh-TW");
+        } else if (sortBy === "content") {
+          return a.name.localeCompare(b.name, "zh-TW");
+        }
+        return 0;
+      });
+
+      // 列印動態看板
+      const printDashboard = () => {
+        const w = window.open("", "print_dashboard", "width=1000,height=750");
+        if (!w) return alert("請允許彈出視窗");
+
+        const tableRowsHtml = sortedAssignments.map(a => `
+          <tr style="text-align: center;">
+            <td style="padding: 6px; border: 1px solid #9ca3af; font-weight: bold;">${a.category}</td>
+            <td style="padding: 6px; border: 1px solid #9ca3af; text-align: left; font-weight: bold;">${a.name} ${a.date ? `<span style="font-size:10px;color:#6b7280;">(${a.date})</span>` : ''}</td>
+            ${students.map(s => {
+              const isAssigned = !a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number);
+              if (!isAssigned) return `<td style="border: 1px solid #9ca3af; background: #f3f4f6; color: #ccc;">-</td>`;
+              const st = getStatus(a.id, s.number);
+              let bg = "#fff";
+              let text = s.number;
+              let color = "#9ca3af";
+              if (st === 1) { bg = "#fb923c"; text = "訂"; color = "#000"; }
+              else if (st === 2) { bg = "#414141"; text = "OK"; color = "#fff"; }
+              return `<td style="border: 1px solid #9ca3af; background: ${bg}; color: ${color}; font-weight: bold; font-size: 11px; padding: 4px 0;">${text}</td>`;
+            }).join("")}
+          </tr>
+        `).join("");
+
+        w.document.write(`
+          <html>
+            <head>
+              <title>即時進度狀態看板列印</title>
+              <style>
+                @page { size: A4 landscape; margin: 8mm; }
+                body { font-family: sans-serif; margin: 0; padding: 12px; }
+                .print-bar { position: fixed; top: 0; left: 0; right: 0; background: #fff; padding: 10px 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); z-index: 1000; display: flex; gap: 12px; align-items: center; }
+                .btn { padding: 6px 16px; background: #f97316; color: #fff; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; }
+                .container { margin-top: 45px; }
+                table { border-collapse: collapse; width: 100%; font-size: 11px; table-layout: fixed; }
+                th { background: #fff7ed; padding: 4px; border: 1px solid #9ca3af; }
+                @media print {
+                  .print-bar { display: none; }
+                  .container { margin-top: 0; }
+                }
+              </style>
+            </head>
+            <body>
+              <div class="print-bar">
+                <button class="btn" onclick="window.print()">🖨 開始列印</button>
+                <span style="font-size:12px;color:#6b7280;">提示：建議選擇「橫向 (Landscape)」進行列印</span>
+              </div>
+              <div class="container">
+                <h3 style="margin: 0 0 10px 0; color: #ea580c;">⚡ 即時進度狀態看板 (${today()})</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      <th style="width: 50px;">科目</th>
+                      <th style="width: 140px; text-align: left;">進度 / 作業名稱</th>
+                      ${students.map(s => `
+                        <th style="width: 30px;">
+                          <div style="font-size: 10px; color: #ea580c;">${s.number}</div>
+                          <div style="font-size: 11px; writing-mode: vertical-rl; text-orientation: upright; margin: 0 auto; height: 60px;">${s.name}</div>
+                        </th>
+                      `).join("")}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${tableRowsHtml}
+                  </tbody>
+                </table>
+              </div>
+            </body>
+          </html>
+        `);
+        w.document.close();
+      };
+
       return (
         <div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <h2 style={{ ...h2, marginBottom: 0 }}>⚡ 即時進度狀態看板</h2>
-            <div style={{ fontSize: 13, color: "#6b7280", background: "#fff", padding: "4px 12px", borderRadius: 20, border: "1px solid #fed7aa" }}>
-              ⏱ 每 30 秒自動刷新 ｜ 上次更新：<strong style={{ color: "#ea580c" }}>{lastFetchTime || "剛才"}</strong>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button onClick={printDashboard} style={{ ...btnOrange, fontSize: 13, padding: "6px 14px", display: "flex", alignItems: "center", gap: 4 }}>
+                🖨 列印此動態看板
+              </button>
+              <div style={{ fontSize: 13, color: "#6b7280", background: "#fff", padding: "4px 12px", borderRadius: 20, border: "1px solid #fed7aa" }}>
+                ⏱ 每 30 秒自動刷新 ｜ 上次更新：<strong style={{ color: "#ea580c" }}>{lastFetchTime || "剛才"}</strong>
+              </div>
             </div>
           </div>
 
           <div style={card}>
-            <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: "#374151" }}>切換模式：</span>
+            {/* 1. 檢視模式切換 & 排序選項 */}
+            <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 14, paddingBottom: 12, borderBottom: "1px solid #f3f4f6" }}>
+              <span style={{ fontWeight: 700, fontSize: 14, color: "#374151" }}>顯示模式：</span>
               <button
                 onClick={() => setViewMode("today")}
                 style={{
                   ...chipBtn,
-                  padding: "8px 18px",
-                  fontSize: 14,
+                  padding: "6px 16px",
+                  fontSize: 13,
                   background: viewMode === "today" ? "#f97316" : "#f3f4f6",
                   color: viewMode === "today" ? "#fff" : "#374151",
                 }}
@@ -607,29 +723,61 @@
                 onClick={() => setViewMode("all_unfinished")}
                 style={{
                   ...chipBtn,
-                  padding: "8px 18px",
-                  fontSize: 14,
+                  padding: "6px 16px",
+                  fontSize: 13,
                   background: viewMode === "all_unfinished" ? "#ef4444" : "#f3f4f6",
                   color: viewMode === "all_unfinished" ? "#fff" : "#374151",
                 }}
               >
-                🚨 截至目前所有未完成作業 ({displayAssignments.length} 項)
+                🚨 所有未完成作業 ({assignments.filter(a => students.some(s => (!a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number)) && getStatus(a.id, s.number) < 2)).length} 項)
               </button>
+
+              <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontWeight: 700, fontSize: 13, color: "#374151" }}>排序方式：</span>
+                <select
+                  value={sortBy}
+                  onChange={e => setSortBy(e.target.value)}
+                  style={{ ...inp, padding: "4px 8px", fontSize: 13 }}
+                >
+                  <option value="date_desc">📅 日期排序 (最新 ➔ 較舊)</option>
+                  <option value="content">📝 作業內容排序 (A ➔ Z)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* 2. 科目篩選 */}
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontWeight: 700, fontSize: 13, color: "#374151" }}>選擇科目：</span>
+              {["全部", ...categories].map(cat => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  style={{
+                    ...chipBtn,
+                    padding: "4px 12px",
+                    fontSize: 12,
+                    background: selectedCategory === cat ? "#ea580c" : "#fff",
+                    color: selectedCategory === cat ? "#fff" : "#374151",
+                    border: selectedCategory === cat ? "none" : "1px solid #fed7aa"
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
             </div>
           </div>
 
           <div style={{ ...card, overflowX: "auto" }}>
-            {displayAssignments.length === 0 ? (
+            {sortedAssignments.length === 0 ? (
               <div style={{ textAlign: "center", padding: "30px 0", color: "#4ade80", fontWeight: 700, fontSize: 16 }}>
-                🎉 {viewMode === "today" ? "當日無作業或當日作業已全部歸檔！" : "恭喜！目前全班沒有任何未完成的作業！"}
+                🎉 {viewMode === "today" ? "當日無作業或符合條件的作業皆已歸檔！" : "恭喜！目前全班沒有符合條件的未完成作業！"}
               </div>
             ) : (
               <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12, tableLayout: "fixed" }}>
                 <thead>
                   <tr style={{ background: "#fff7ed" }}>
-                    <th style={{ padding: "8px 4px", border: "1px solid #fed7aa", width: 55 }}>分類</th>
-                    <th style={{ padding: "8px 6px", border: "1px solid #fed7aa", textAlign: "left", width: "auto" }}>作業名稱</th>
-                    <th style={{ padding: "8px 4px", border: "1px solid #fed7aa", width: 55 }}>未完成</th>
+                    <th style={{ padding: "8px 4px", border: "1px solid #fed7aa", width: 55 }}>科目</th>
+                    <th style={{ padding: "8px 6px", border: "1px solid #fed7aa", textAlign: "left", width: "auto" }}>進度</th>
                     {students.map(s => (
                       <th key={s.number} style={{ padding: "6px 1px", border: "1px solid #fed7aa", width: 33, minWidth: 33, verticalAlign: "bottom" }}>
                         <div style={{ color: "#ea580c", fontWeight: 800, textAlign: "center", marginBottom: 4, fontSize: 11 }}>{s.number}</div>
@@ -654,39 +802,58 @@
                   </tr>
                 </thead>
                 <tbody>
-                  {displayAssignments.map(a => {
-                    let unfinishedCount = 0;
-                    students.forEach(s => {
-                      const isAssigned = !a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number);
-                      if (isAssigned && getStatus(a.id, s.number) < 2) unfinishedCount++;
-                    });
+                  {sortedAssignments.map(a => (
+                    <tr key={a.id} style={{ textAlign: "center" }}>
+                      <td style={{ padding: "6px 2px", border: "1px solid #e5e7eb", fontWeight: 700, color: "#ea580c", background: "#fff", fontSize: 12 }}>
+                        {a.category}
+                      </td>
+                      <td style={{ padding: "6px 8px", border: "1px solid #e5e7eb", textAlign: "left", fontWeight: 700, background: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {a.name} {a.date && <span style={{ fontSize: 10, color: "#9ca3af", fontWeight: 400 }}>({a.date})</span>}
+                      </td>
+                      {students.map(s => {
+                        const isAssigned = !a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number);
+                        if (!isAssigned) {
+                          return <td key={s.number} style={{ border: "1px solid #e5e7eb", background: "#f3f4f6", color: "#d1d5db" }}>-</td>;
+                        }
+                        const st = getStatus(a.id, s.number);
+                        
+                        // st: 0=未繳(顯示座號), 1=訂正(顯示"訂"), 2=完成(顯示"OK")
+                        let bgColor = "#fff";
+                        let textColor = "#9ca3af";
+                        let displayText = s.number;
 
-                    return (
-                      <tr key={a.id} style={{ textAlign: "center" }}>
-                        <td style={{ padding: "6px 2px", border: "1px solid #e5e7eb", fontWeight: 700, color: "#ea580c", background: "#fff", fontSize: 11 }}>
-                          {a.category}
-                        </td>
-                        <td style={{ padding: "6px 8px", border: "1px solid #e5e7eb", textAlign: "left", fontWeight: 600, background: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {a.name} {a.date && <span style={{ fontSize: 10, color: "#9ca3af" }}>({a.date})</span>}
-                        </td>
-                        <td style={{ padding: "6px 2px", border: "1px solid #e5e7eb", fontWeight: 800, color: unfinishedCount > 0 ? "#ef4444" : "#4ade80", background: "#fff", fontSize: 11 }}>
-                          {unfinishedCount}人
-                        </td>
-                        {students.map(s => {
-                          const isAssigned = !a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number);
-                          if (!isAssigned) {
-                            return <td key={s.number} style={{ border: "1px solid #e5e7eb", background: "#f3f4f6", color: "#d1d5db" }}>-</td>;
-                          }
-                          const st = getStatus(a.id, s.number);
-                          return (
-                            <td key={s.number} style={{ border: "1px solid #e5e7eb", background: STATUS_COLOR[st], fontWeight: 700, fontSize: 11, padding: "4px 0", letterSpacing: "-1px" }}>
-                              {STATUS[st]}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
+                        if (st === 1) {
+                          bgColor = "#fb923c"; // 橘色
+                          textColor = "#000";
+                          displayText = "訂";
+                        } else if (st === 2) {
+                          bgColor = "#414141"; // 深灰/黑色
+                          textColor = "#fff";
+                          displayText = "OK";
+                        }
+
+                        return (
+                          <td
+                            key={s.number}
+                            onClick={() => toggleStatus(a.id, s.number)}
+                            title={`${s.name}: ${st === 0 ? "未繳" : (st === 1 ? "訂正" : "完成")} (點擊切換)`}
+                            style={{
+                              border: "1px solid #e5e7eb",
+                              background: bgColor,
+                              color: textColor,
+                              fontWeight: st === 0 ? 500 : 800,
+                              fontSize: 12,
+                              padding: "6px 0",
+                              cursor: isReadOnly ? "default" : "pointer",
+                              userSelect: "none"
+                            }}
+                          >
+                            {displayText}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             )}
@@ -1066,13 +1233,13 @@
                       <span style={{ background: catColor(a.category) + "22", color: catColor(a.category), borderRadius: 8, padding: "3px 10px", fontSize: 12, fontWeight: 700 }}>{a.category}</span>
                       <span style={{ flex: 1, fontSize: 15, fontWeight: 600 }}>{a.name}</span>
                       <div style={{ display: "flex", gap: 6 }}>
-                        {STATUS.map((label, i) => (
+                        {["未繳", "訂", "OK"].map((label, i) => (
                           <button key={i} onClick={() => {
                             if (isReadOnly) return alert("唯讀帳號無法修改狀態");
                             setProgress(prev => ({ ...prev, [a.id]: { ...prev[a.id], [filter]: i } }));
                           }} style={{
                             borderRadius: 8, padding: "4px 12px", cursor: isReadOnly ? "default" : "pointer", fontWeight: 700, fontSize: 13,
-                            background: st === i ? STATUS_COLOR[i] : "#fff", border: "1px solid #ccc"
+                            background: st === i ? (i === 1 ? "#fb923c" : (i === 2 ? "#414141" : "#e5e7eb")) : "#fff", color: (st === i && i === 2) ? "#fff" : "#374151", border: "1px solid #ccc"
                           }}>
                             {label}
                           </button>
@@ -1119,9 +1286,13 @@
                     const st = getStatus(a.id, s.number);
                     return (
                       <button key={s.number} onClick={() => cycleStatus(a.id, s.number)}
-                        style={{ width: 52, padding: "4px 0", border: "none", borderRadius: 8, cursor: isReadOnly ? "default" : "pointer", background: STATUS_COLOR[st], fontWeight: 700, fontSize: 13 }}>
+                        style={{
+                          width: 52, padding: "4px 0", border: "none", borderRadius: 8, cursor: isReadOnly ? "default" : "pointer",
+                          background: st === 1 ? "#fb923c" : (st === 2 ? "#414141" : "#e5e7eb"),
+                          color: st === 2 ? "#fff" : "#374151", fontWeight: 700, fontSize: 13
+                        }}>
                         <div>{s.number}</div>
-                        <div style={{ fontSize: 10 }}>{STATUS[st]}</div>
+                        <div style={{ fontSize: 10 }}>{st === 1 ? "訂" : (st === 2 ? "OK" : "未繳")}</div>
                       </button>
                     );
                   })}
@@ -1392,7 +1563,11 @@
                 const isAssigned = !a.assigned_to || a.assigned_to.length === 0 || a.assigned_to.includes(s.number);
                 if (!isAssigned) return `<td style="background:#f3f4f6;color:#ccc">-</td>`;
                 const st = getStatus(a.id, s.number);
-                return `<td style="background:${STATUS_COLOR[st]}">${STATUS[st]}</td>`;
+                let bg = "#fff";
+                let text = s.number;
+                if (st === 1) { bg = "#fb923c"; text = "訂"; }
+                else if (st === 2) { bg = "#414141"; text = "OK"; }
+                return `<td style="background:${bg}; color:${st===2?'#fff':'#374151'}">${text}</td>`;
               }).join("")}
             </tr>
           `).join("");
@@ -1433,7 +1608,7 @@
                 <tr>
                   <td style="padding:2px 4px;border:1px solid #9ca3af;text-align:center;white-space:nowrap;">${a.category}</td>
                   <td style="padding:2px 4px;border:1px solid #9ca3af;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:110px;">${a.name}</td>
-                  <td style="padding:2px 4px;border:1px solid #9ca3af;text-align:center;white-space:nowrap;font-weight:bold;color:${getStatus(a.id, stObj.number)===1?'#ea580c':'#ef4444'}">${STATUS[getStatus(a.id, stObj.number)]}</td>
+                  <td style="padding:2px 4px;border:1px solid #9ca3af;text-align:center;white-space:nowrap;font-weight:bold;color:${getStatus(a.id, stObj.number)===1?'#ea580c':'#ef4444'}">${getStatus(a.id, stObj.number)===1?'訂':'未繳'}</td>
                 </tr>
               `).join("");
 
